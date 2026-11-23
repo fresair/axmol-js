@@ -59,8 +59,47 @@ with that NDK installed or selected by the standard SDK tooling.
 For multiple engine checkouts, invoke the intended checkout's
 `tools/cmdline/axmol` directly. Shared projects accept explicit CMake
 `-D_AX_ROOT=/absolute/path/to/axmol` through `-xc`; this takes precedence over
-`AX_ROOT`. `-isolated` embeds the engine, including the third-party runtime
-recipe and debugger's production files, excluding test results and caches.
+`AX_ROOT`.
+
+Use `axmol new -isolated` to create a project with local engine sources, or
+`axmol build -isolated -d /path/to/YourGame` to embed them in an existing app
+before its normal build. Both commands put the sources, dependency recipes,
+licenses and CLI under the app's `axmol/` directory. They reuse a complete
+embedded engine on later invocations. An app that already has an embedded
+engine continues to use it with ordinary `axmol build`.
+
+When embedding from a Git checkout, the CLI copies working-tree versions of
+tracked engine files. Stage new engine source files that your changes require
+before creating the embedded copy.
+
+For an earlier isolated project built using a shared CLI, run
+`axmol build -isolated` once from the matching engine checkout to add the local
+CLI. This keeps the existing engine and app files. The command checks the
+engine version, CMake configuration and tool recipes before adding the CLI.
+
+After moving an isolated app, run its local CLI from the app directory to
+regenerate the native projects.
+
+```sh
+./axmol/tools/cmdline/axmol build -p osx -a arm64
+```
+
+On Windows use `axmol\tools\cmdline\axmol.bat` with the same build arguments
+for the chosen platform. The bundled tool recipes look up or download the
+normal platform prerequisites. Build outputs, download caches, local tool
+profiles and signing material stay outside the source snapshot.
+
+## Open an iOS device project in Xcode
+
+On a Mac with the iPhoneOS SDK, run this command in an Axmol application that has a `proj.ios_mac` directory.
+
+```sh
+axmol build -p ios -a arm64 -c
+```
+
+`-c` means configure only. It runs the configuration step as needed and generates or updates the project files. Omit it to compile and link the app. Add `-isolated` to the same command to embed the engine before configuring. After moving the whole application, run `./axmol/tools/cmdline/axmol build -p ios -a arm64 -c` from its new directory to regenerate the Xcode project with the embedded engine.
+
+Open `proj.ios_mac/<CMake-project-name>.xcodeproj`, select the application scheme and an iPhone or iPad, then select your development team for on-device signing. The entry is a relative link to the complete generated Xcode project inside `proj.ios_mac/.axmol-ios-build/device/`. CMake keeps its machine-local files there. Run the generation command again after relocating the application or on a new development machine. Keep handwritten platform sources and resources under version control.
 
 ## Machine-readable build results
 
@@ -93,7 +132,10 @@ by build-result reporting, `run` and `deploy`. Direct invocation of the internal
   Ninja Multi-Config; `bin/<target>/<target>.exe` for single-config Ninja.
 - Linux: `bin/<target>/<target>` (with a configuration subdirectory for
   multi-config generators).
-- macOS/iOS/tvOS: `build/<config>/<target>.app`.
+- macOS and tvOS use `build/<config>/<target>.app`.
+- iOS with Xcode uses `build/<config>-iphoneos/<target>.app` for devices and
+  `build/<config>-iphonesimulator/<target>.app` for simulators. Ninja uses
+  `bin/<target>/<target>.app`, with an extra configuration directory for Ninja Multi-Config.
 - wasm/wasm64: `bin/<target>/<target>.html` (with a configuration subdirectory
   for multi-config generators).
 - Android Gradle APK: `proj.android/app/build/outputs/apk/<variant>/`, using

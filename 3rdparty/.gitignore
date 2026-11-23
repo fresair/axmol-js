@@ -3,3 +3,11 @@
 build
 **/*.zip
 _x*
+
+# Keep these vendored sources when an embedded engine enters a new Git repository.
+!/chipmunk/patches/0001-hastyspace-posix-cpu-count.patch
+!/freetype/src/gzip/patches/freetype-zlib.diff
+!/yasio/patches/0001-explicit-trust-and-peer-identity.patch
+!/tiff/upstream/build/
+/tiff/upstream/build/*
+!/tiff/upstream/build/CMakeLists.txt

@@ -86,6 +86,10 @@ if (!$projectExists) {
 }
 
 $projectDir = $(Resolve-Path $destinationPath).Path
+if ($isolated) {
+    . (Join-Path $PSScriptRoot 'embedded-engine.ps1')
+    $null = Install-AxmolEmbeddedEngine $AX_ROOT $projectDir
+}
 
 function repair_directories ($Source, $Destination) {
     if ($Source -match '[\\/]\*$') {
@@ -150,10 +154,10 @@ function perform_action($actionParam) {
             $to = realpath $to
             if (!$repair) {
                 if (!$actionParam.is_dir) {
-                    Copy-Item -Path $from -Destination $to -Force
+                    Copy-Item -Path $from -Destination $to -Force -ErrorAction Stop
                 }
                 else {
-                    Copy-Item -Path $from -Destination $to -Recurse -Container -Force
+                    Copy-Item -Path $from -Destination $to -Recurse -Container -Force -ErrorAction Stop
                 }
             }
             else {
@@ -206,60 +210,6 @@ $modeActionKey = "do_mode_$mode"
 if ($template_cfg.$modeActionKey) {
     foreach ($actionParam in $template_cfg.$modeActionKey) {
         perform_action $actionParam
-    }
-}
-
-# engine sources for isolated project, but share axmol cmdlinetool
-if ($isolated) {
-    println "==> Copy whole engine sources to isolated project: $projectName"
-    $_ax_root = Join-Path $projectDir 'axmol'
-    New-Item $_ax_root -ItemType Directory 1>$null
-    $_ax_source_folders = @(
-        '1k'
-        '3rdparty'
-        'cmake'
-        'axmol'
-        'extensions'
-    )
-    foreach ($path in $_ax_source_folders) {
-        $source_path = Join-Path $env:AX_ROOT $path
-        $dest_path = Join-Path $_ax_root $path
-        if ($repair -and (Test-Path $dest_path)) {
-            println println "Skipping repairing: $dest_path, already exists."
-            continue
-        }
-        if (Test-Path $source_path -PathType Container) {
-            $dest_parent = Split-Path $dest_path -Parent
-            New-Item $dest_parent -ItemType Directory -Force | Out-Null
-            Copy-Item $source_path $dest_parent -Container -Recurse -Force
-        }
-        else {
-            Copy-Item $source_path $_ax_root -Force
-        }
-    }
-    if ($lang -eq 'js') {
-        # SpiderMonkey's production recipe and build inputs are already included
-        # through 3rdparty/spidermonkey above. Keep only old command launchers and
-        # the debugger here; exclude runtime audits, test results and caches.
-        $_ax_js_tool_files = @(
-            'tools/js-runtime/build.py'
-            'tools/js-runtime/bootstrap-python2.py'
-            'tools/js-runtime/README.md'
-            'tools/js-debugger/package.json'
-            'tools/js-debugger/package-vsix.py'
-            'tools/js-debugger/README.md'
-            'tools/js-debugger/LICENSE'
-        )
-        $_ax_js_tool_files += Get-ChildItem (Join-Path $AX_ROOT 'tools/js-debugger/src') -File -Filter '*.js' |
-            ForEach-Object { 'tools/js-debugger/src/' + $_.Name }
-        $_ax_js_tool_files += 'tools/js-debugger/templates/launch.json'
-        foreach ($path in $_ax_js_tool_files) {
-            $source_path = Join-Path $AX_ROOT $path
-            $dest_path = Join-Path $_ax_root $path
-            if ($repair -and (Test-Path -LiteralPath $dest_path)) { continue }
-            New-Item (Split-Path $dest_path -Parent) -ItemType Directory -Force | Out-Null
-            Copy-Item -LiteralPath $source_path -Destination $dest_path -Force
-        }
     }
 }
 

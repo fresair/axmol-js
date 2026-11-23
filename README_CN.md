@@ -24,6 +24,19 @@ axmol build -p osx -a arm64
 
 游戏入口是 `Content/main.js`。首次原生构建时，如果缺少固定版本的 SpiderMonkey 依赖包，构建系统会自动准备，后续构建复用该包。要构建 Android 版本，在游戏目录运行 `axmol build -p android -a arm64`。[JavaScript 模板说明](templates/js/README.md) · [运行时构建要求](3rdparty/spidermonkey/README.md)
 
+### 在 Xcode 中打开 iOS 真机工程
+
+在安装了 iPhoneOS SDK 的 Mac 上，进入 `HelloJs` 目录，运行以下命令生成并打开工程。
+
+```sh
+axmol build -p ios -a arm64 -c
+open proj.ios_mac/HelloJs.xcodeproj
+```
+
+`-c` 表示只配置工程并生成或更新原生工程文件。省略它会继续编译 App。在 Xcode 中选择 `HelloJs` scheme、已连接的设备和签名团队，按 **⌘R** 即可安装运行。
+
+默认构建使用共享的 Axmol 源码。若要让游戏自带引擎源码和 CLI，可执行一次 `axmol build -isolated -p ios -a arm64 -c`。复制整个游戏目录后，在新位置运行 `./axmol/tools/cmdline/axmol build -p ios -a arm64 -c` 重新生成工程。新 Mac 仍需安装平台工具并准备构建依赖。[CLI 使用说明](tools/cmdline/README.md#open-an-ios-device-project-in-xcode)
+
 ## 运行测试
 
 要在搭载 Apple 芯片的 Mac 上查看原版 Cocos2d-x v3 场景，请回到引擎目录，构建并打开测试 App，从默认菜单选择场景。

@@ -2189,6 +2189,24 @@ if (!$setupOnly) {
                     $shouldRegen = ("$storeHash" -ne "$hashValue")
                 }
 
+                # The app CLI passes the local source root for an embedded engine.
+                # CMake caches absolute paths for the toolchain and downloaded recipes.
+                $engineRootOption = $CONFIG_ALL_OPTIONS -clike '-D_AX_ROOT:PATH=*' | Select-Object -Last 1
+                if ($engineRootOption -and $1k.isfile($cmakeCachePath) -and $CONFIG_ALL_OPTIONS -cnotcontains '--fresh') {
+                    $cachePaths = @{}
+                    foreach ($match in (Select-String -LiteralPath $cmakeCachePath -Pattern '^(_AX_ROOT|CMAKE_HOME_DIRECTORY|CMAKE_CACHEFILE_DIR):[^=]+=(.*)$')) {
+                        $cachePaths[$match.Matches[0].Groups[1].Value] = $match.Matches[0].Groups[2].Value
+                    }
+                    $enginePath = $engineRootOption.Substring('-D_AX_ROOT:PATH='.Length) -replace '\\', '/'
+                    $sourcePath = (Split-Path ($1k.realpath($mainDep)) -Parent) -replace '\\', '/'
+                    $buildPath = (Split-Path $cmakeCachePath -Parent) -replace '\\', '/'
+                    if ($cachePaths._AX_ROOT -cne $enginePath -or
+                        $cachePaths.CMAKE_HOME_DIRECTORY -cne $sourcePath -or $cachePaths.CMAKE_CACHEFILE_DIR -cne $buildPath) {
+                        $CONFIG_ALL_OPTIONS += '--fresh'
+                        $shouldRegen = $true
+                    }
+                }
+
                 if ($shouldRegen) {
                     $config_cmd = if (!$is_wasm) { 'cmake' } else { 'emcmake' }
                     if ($is_wasm) {

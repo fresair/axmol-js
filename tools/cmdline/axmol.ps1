@@ -32,7 +32,7 @@ function realpath($path) {
 $axmolVersion = "$(parse_axver 'MAJOR').$(parse_axver 'MINOR').$(parse_axver 'PATCH')"
 
 $git_prog = (Get-Command 'git' -ErrorAction SilentlyContinue).Source
-if ($git_prog) {
+if ($git_prog -and (Test-Path -LiteralPath (Join-Path $AX_ROOT '.git'))) {
     $branchName = $(git -C $AX_ROOT branch --show-current 2>$null)
     if ($branchName) {
         $commitHash = $(git -C $AX_ROOT rev-parse --short=7 HEAD 2>$null)
@@ -119,7 +119,25 @@ function axmol_artifact_paths($target, [switch]$apk) {
     $relative_path = switch ($TARGET_OS) {
         'win32' { "bin/$target/$config_subdir$target.exe" }
         'linux' { "bin/$target/$config_subdir$target" }
-        { $_ -in 'osx', 'ios', 'tvos' } { "build/$optimize_flag/$target.app" }
+        'ios' {
+            if ($cmake_generator -eq 'Xcode') {
+                $sdk = if ($is_ios_sim) { 'iphonesimulator' } else { 'iphoneos' }
+                $cache = Join-Path $BUILD_DIR 'CMakeCache.txt'
+                if (Test-Path -LiteralPath $cache -PathType Leaf) {
+                    $sysroot = Select-String -LiteralPath $cache -List -Pattern '^CMAKE_OSX_SYSROOT:[^=]+=(.+)$'
+                    # Match SDK names, versioned SDK names, and SDK paths from CMake.
+                    if ($sysroot) {
+                        if ($sysroot.Matches[0].Groups[1].Value -notmatch '(?:^|[/\\])(iphoneos|iphonesimulator)[0-9.]*(?:\.sdk)?$') { return }
+                        $sdk = $Matches[1].ToLowerInvariant()
+                    }
+                }
+                "build/$optimize_flag-$sdk/$target.app"
+            }
+            else {
+                "bin/$target/$config_subdir$target.app"
+            }
+        }
+        { $_ -in 'osx', 'tvos' } { "build/$optimize_flag/$target.app" }
         { $_ -in 'wasm', 'wasm64' } { "bin/$target/$config_subdir$target.html" }
     }
     if ($relative_path) { Join-Path $BUILD_DIR $relative_path }
@@ -378,6 +396,7 @@ options:
   -xc: additional cmake options: i.e.  -xc '-Dbuild','-DCMAKE_BUILD_TYPE=Release'
   -xb: additional cross build options: i.e. -xb '--config','Release'
   -c: no build, only generate native project files (vs .sln, xcodeproj)
+  -isolated: embed the buildable engine and local CLI in this application; shared projects use the selected checkout by default
   -d: specify project dir to compile, i.e. -d /path/your/project/
   -f: force generate native project files. Useful if no changes are detected, such as with resource updates.
   -aab: this is a switch option, if present, will build android .aab instead .apk

@@ -40,11 +40,19 @@ param(
 )
 
 $unhandled_args = @()
+$embedded_args = @()
+$isolated = $false
 
-$options = @{p = $null; d = $null; xc = @(); xb = @(); t = @() }
+$options = @{p = $null; a = $null; d = $null; sdk = $null; xt = $null; xc = @(); xb = @(); t = @() }
 
 $optName = $null
 foreach ($arg in $args) {
+    # Match the complete option so PowerShell does not consume 1kiss's -i.
+    if (!$optName -and $arg -eq '-isolated') {
+        $isolated = $true
+        continue
+    }
+    $embedded_args += ,$arg
     if (!$optName) {
         if ($arg.StartsWith('-')) {
             $optName = $arg.SubString(1).TrimEnd(':')
@@ -83,12 +91,39 @@ if ($options.xc -isnot [array]) {
 
 $AX_ROOT = (Resolve-Path $PSScriptRoot/../../..).Path
 $workDir = $(Get-Location).Path
-if (Test-Path (Join-Path $AX_ROOT 'axmol/axmolver.h.in') -PathType Leaf) {
-    $env:AX_ROOT = $AX_ROOT
-}
-else {
+if (!(Test-Path (Join-Path $AX_ROOT 'axmol/axmolver.h.in') -PathType Leaf)) {
     throw "The axmol engine incompleted"
 }
+
+$source_proj_dir = if ($options.d) { $options.d } else { $workDir }
+$source_proj_dir = (Resolve-Path -LiteralPath $source_proj_dir -ErrorAction Stop).Path
+$Global:is_axmol_engine = ($source_proj_dir -eq $AX_ROOT)
+$Global:is_axmol_app = !!(Get-ChildItem (Join-Path $source_proj_dir '.axproj*') -Force)
+$embedded_root = $null
+if ($isolated -or (!$is_axmol_engine -and $is_axmol_app)) {
+    . (Join-Path $PSScriptRoot 'embedded-engine.ps1')
+    if ($isolated) {
+        if ($is_axmol_engine -or !$is_axmol_app -or
+            !(Test-Path -LiteralPath (Join-Path $source_proj_dir 'CMakeLists.txt') -PathType Leaf)) {
+            throw '-isolated requires an Axmol application project with .axproj and CMakeLists.txt.'
+        }
+        $embedded_root = Install-AxmolEmbeddedEngine $AX_ROOT $source_proj_dir
+    }
+    else {
+        $embedded_root = Get-AxmolEmbeddedEngine (Join-Path $source_proj_dir 'axmol')
+    }
+    if ($embedded_root -and $embedded_root -ne $AX_ROOT) {
+        $embedded_build = Join-Path $embedded_root 'tools/cmdline/plugins/build.ps1'
+        if (Test-Path -LiteralPath $embedded_build -PathType Leaf) {
+            # Preserve the selected project's CLI as well as its CMake sources.
+            . $embedded_build -configOnly:$configOnly -forceConfig:$forceConfig @embedded_args
+            exit $LASTEXITCODE
+        }
+        # Older isolated projects share the caller's CLI and have local 1kiss.
+        $AX_ROOT = $embedded_root
+    }
+}
+$env:AX_ROOT = $AX_ROOT
 
 # 1k/1kiss.ps1
 $1k_script = Join-Path $AX_ROOT '1k/1kiss.ps1'
@@ -96,9 +131,6 @@ if (!(Test-Path $1k_script -PathType Leaf)) {
     throw "The 1k/1kiss.ps1 not found"
 }
 
-$source_proj_dir = if ($options.d) { $options.d } else { $workDir }
-$Global:is_axmol_engine = ($source_proj_dir -eq $AX_ROOT)
-$Global:is_axmol_app = !!(Get-ChildItem (Join-Path $source_proj_dir '.axproj*') -Force)
 $is_android = $options.p -eq 'android'
 
 if($Global:is_axmol_app) {
@@ -172,6 +204,49 @@ function search_proj_file($file_path, $type) {
 $proj_dir = search_proj_file 'CMakeLists.txt' 'Leaf'
 if (!$proj_dir) { throw "The directory $source_proj_dir doesn't contains CMakeLists.txt!" }
 $proj_name = (Get-Item $proj_dir).BaseName
+if ($embedded_root -and !$cmake_target) {
+    # Generated apps name their target in CMake. The enclosing folder can change
+    # when an isolated project is moved.
+    $appNamePattern = '^\s*(?:(?i:set)\s*\(\s*APP_NAME\s+|(?i:project)\s*\(\s*)"?([A-Za-z0-9._+-]+)"?(?=[\s)])'
+    $app_name = Select-String -LiteralPath (Join-Path $proj_dir 'CMakeLists.txt') -CaseSensitive -List -Pattern $appNamePattern
+    if ($app_name) { $proj_name = $app_name.Matches[0].Groups[1].Value }
+}
+
+$ios_entry_dir = $null
+if ($IsMacOS -and
+    $options.p -in $null, 'osx', 'mac', 'ios', 'android', 'tvos', 'watchos', 'wasm', 'wasm64' -and
+    !($unhandled_args -match '^-(setupOnly|checkOnly|ndkOnly)(:|$)')) {
+    . (Join-Path $PSScriptRoot 'ios-project-entry.ps1')
+    $ios_cmake = read_axmol_ios_cmake_options $options.xc $proj_dir
+    $ios_source_dir = if ($ios_cmake.source) { $ios_cmake.source } else { $proj_dir }
+    $apple_dir = resolve_axmol_ios_path 'proj.ios_mac' $ios_source_dir
+    $ios_rebuild = $unhandled_args -match '^-rebuild(:|$)'
+    if ($ios_cmake.source) {
+        $original_apple_dir = resolve_axmol_ios_path 'proj.ios_mac' $proj_dir
+        if ($original_apple_dir -ne $apple_dir -and (Test-Path -LiteralPath $original_apple_dir -PathType Container)) {
+            assert_axmol_ios_output_paths $ios_cmake $original_apple_dir (Join-Path $original_apple_dir '.axmol-ios-build/device') $false $ios_rebuild
+        }
+    }
+    if ($ios_source_dir -ne $AX_ROOT -and
+        (Test-Path -LiteralPath (Join-Path $ios_source_dir 'CMakeLists.txt') -PathType Leaf) -and
+        (Test-Path -LiteralPath $apple_dir -PathType Container)) {
+        $ios_build_dir = Join-Path $apple_dir '.axmol-ios-build/device'
+        $uses_managed_ios_dir = $options.p -eq 'ios' -and
+            $options.a -in $null, 'arm64' -and $options.sdk -notmatch '^sim' -and
+            $options.xt -in $null, 'cmake' -and $ios_cmake.generator -in $null, 'Xcode' -and
+            (!$ios_cmake.build -or $ios_cmake.build -eq $ios_build_dir) -and !$ios_cmake.preset -and
+            !($options.xc -cmatch '^-D($|(?:ARCHS|PLAT|SIMULATOR|CMAKE_SYSTEM_NAME|CMAKE_TOOLCHAIN_FILE|CMAKE_OSX_ARCHITECTURES|CMAKE_OSX_SYSROOT|CMAKE_XCODE_GENERATE_SCHEME)(:.*)?=)|^--toolchain')
+        assert_axmol_ios_output_paths $ios_cmake $apple_dir $ios_build_dir $uses_managed_ios_dir $ios_rebuild
+        if ($uses_managed_ios_dir) {
+            $ios_entry_dir = $apple_dir
+        }
+        elseif (xcrun --sdk iphoneos --show-sdk-path 2>$null) {
+            # Configure the device entry independently of the primary platform's options.
+            & $PSCommandPath -configOnly -forceConfig:$forceConfig -p ios -a arm64 -d $ios_source_dir
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+    }
+}
 
 # Auto-detect cmake target if not specified:
 # - Non-Axmol engine project: use project name as target
@@ -199,6 +274,9 @@ if (!$use_gradle) {
     if ($is_android -and !"$($options.xc)".Contains('-DANDROID_STL')) {
         $options.xc += '-DANDROID_STL=c++_shared'
     }
+    if ($embedded_root -and (!$options.xt -or $options.xt -eq 'cmake')) {
+        $options.xc += "-D_AX_ROOT:PATH=$embedded_root"
+    }
 }
 else {
     # android gradle
@@ -208,37 +286,60 @@ else {
     }
 }
 
-if ($proj_dir) {
-    $1k_args += '-d', "$proj_dir"
-}
-$prefix = Join-Path $AX_ROOT 'tools/external'
-$1k_args += '-prefix', "$prefix"
+$ios_lock = $null
+try {
+    if ($ios_entry_dir) {
+        $ios_lock = lock_axmol_ios_project $ios_build_dir
+        $ios_cache = read_axmol_ios_project_cache $ios_build_dir
+        $ios_toolchain = Join-Path $AX_ROOT '1k/ios.cmake'
+        if (($ios_cache.CMAKE_CACHEFILE_DIR -and $ios_cache.CMAKE_CACHEFILE_DIR -cne $ios_build_dir) -or
+            ($ios_cache.CMAKE_TOOLCHAIN_FILE -and $ios_cache.CMAKE_TOOLCHAIN_FILE -cne $ios_toolchain)) {
+            # CMake records the build and toolchain paths. Refresh after moving either.
+            $options.xc += '--fresh'
+            $forceConfig = $true
+        }
+        elseif ($ios_cache.CMAKE_PROJECT_NAME -and
+            !(Test-Path -LiteralPath (Join-Path $ios_build_dir "$($ios_cache.CMAKE_PROJECT_NAME).xcodeproj/project.pbxproj") -PathType Leaf)) {
+            $forceConfig = $true
+        }
+        $options.xc += '-B', $ios_build_dir, '-DCMAKE_OSX_SYSROOT=iphoneos', '-DCMAKE_XCODE_GENERATE_SCHEME=ON'
+    }
 
-# remove arg we don't want forward to
-$options.Remove('d')
-$1k_args = [System.Collections.ArrayList]$1k_args
-foreach ($option in $options.GetEnumerator()) {
-    if ($option.Value) {
-        $null = $1k_args.Add("-$($option.Key)")
-        $null = $1k_args.Add($option.Value)
+    $1k_args += '-d', "$proj_dir", '-prefix', (Join-Path $AX_ROOT 'tools/external')
+
+    $options.Remove('d')
+    $1k_args = [System.Collections.ArrayList]$1k_args
+    foreach ($option in $options.GetEnumerator()) {
+        if ($option.Value) {
+            $null = $1k_args.Add("-$($option.Key)")
+            $null = $1k_args.Add($option.Value)
+        }
+    }
+
+    $forward_args = @{}
+    if ($configOnly) {
+        $forward_args['configOnly'] = $true
+    }
+    if ($forceConfig) {
+        $forward_args['forceConfig'] = $true
+    }
+
+    $op_name = @('Generate', 'Build')[!$configOnly]
+    . $1k_script @1k_args @forward_args @unhandled_args
+    $build_succeeded = $?
+    $build_exit_code = $LASTEXITCODE
+    # A first build can finish configuration and then stop at device signing.
+    # Publish its Xcode project so the developer can open it and select a team.
+    if ($ios_entry_dir -and (Test-Path -LiteralPath (Join-Path $ios_build_dir '1k_cache.txt') -PathType Leaf)) {
+        publish_axmol_ios_project $ios_entry_dir $ios_build_dir
+    }
+    if ($build_succeeded -and $build_exit_code -eq 0) {
+        $1k.pause("$op_name success")
+    } else {
+        Write-Error "$op_name fail, ret=$build_exit_code"
     }
 }
-
-$forward_args = @{}
-if ($configOnly) {
-    $forward_args['configOnly'] = $true
+finally {
+    if ($ios_lock) { $ios_lock.Dispose() }
 }
-if ($forceConfig) {
-    $forward_args['forceConfig'] = $true
-}
-
-$op_name = @('Generate', 'Build')[!$configOnly]
-
-. $1k_script @1k_args @forward_args @unhandled_args
-if ($?) {
-    $1k.pause("$op_name success")
-} else {
-    Write-Error "$op_name fail, ret=$LASTEXITCODE"
-}
-
-exit $LASTEXITCODE
+exit $build_exit_code

@@ -24,6 +24,19 @@ axmol build -p osx -a arm64
 
 The game starts in `Content/main.js`. The first native build prepares the pinned SpiderMonkey package if needed. Later builds reuse it. For an Android build, run `axmol build -p android -a arm64` from the game directory. [JavaScript template](templates/js/README.md) · [Runtime prerequisites](3rdparty/spidermonkey/README.md)
 
+### Open the iOS project in Xcode
+
+On a Mac with the iPhoneOS SDK, run these commands from `HelloJs` to generate and open the device project.
+
+```sh
+axmol build -p ios -a arm64 -c
+open proj.ios_mac/HelloJs.xcodeproj
+```
+
+`-c` configures the project and generates or updates its native build files. Omit it to compile the app as well. In Xcode, select the `HelloJs` scheme, your device and your signing team, then press **⌘R**.
+
+By default the project builds against your shared Axmol checkout. To keep the engine sources and CLI with the game, run `axmol build -isolated -p ios -a arm64 -c` once. After moving the entire game directory, regenerate the project with `./axmol/tools/cmdline/axmol build -p ios -a arm64 -c`. The new Mac still needs the platform tools and build dependencies. [CLI guide](tools/cmdline/README.md#open-an-ios-device-project-in-xcode)
+
 ## Run the tests
 
 To explore the original Cocos2d-x v3 scenes on an Apple silicon Mac, build the test app from the engine checkout and open it. Its default menu lets you choose a scene.
